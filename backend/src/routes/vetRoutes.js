@@ -1,0 +1,11 @@
+import { Router } from 'express';
+import { overview, listAppointments, updateAppointment, listHorses, horseRecords } from '../controllers/vetController.js';
+import { protect, allowRoles } from '../middleware/auth.js';
+const router = Router();
+router.use(protect, allowRoles('VET'));
+router.get('/overview', overview);
+router.get('/appointments', listAppointments);
+router.patch('/appointments/:id', updateAppointment);
+router.get('/horses', listHorses);
+router.get('/horses/:horseId/records', horseRecords);
+export default router;

@@ -1,0 +1,11 @@
+import { Router } from 'express';
+import { overview, listUsers, updateUser, listHorses, listAppointments } from '../controllers/adminController.js';
+import { protect, allowRoles } from '../middleware/auth.js';
+const router = Router();
+router.use(protect, allowRoles('ADMIN'));
+router.get('/overview', overview);
+router.get('/users', listUsers);
+router.patch('/users/:id', updateUser);
+router.get('/horses', listHorses);
+router.get('/appointments', listAppointments);
+export default router;

@@ -1,0 +1,19 @@
+{
+  "expo": {
+    "name": "Horse Haven",
+    "slug": "horse-haven",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "backgroundColor": "#F4F6F0"
+    },
+    "android": {
+      "package": "com.horsehaven.mobile"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.horsehaven.mobile"
+    }
+  }
+}
