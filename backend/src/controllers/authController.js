@@ -56,3 +56,20 @@ export async function login(req, res, next) {
 export async function me(req, res) {
   res.json({ user: publicUser(req.user) });
 }
+
+export async function changePassword(req, res, next) {
+  try {
+    const { currentPassword, newPassword } = req.body;
+    if (!currentPassword || !newPassword) return res.status(400).json({ message: 'Enter your current and new password.' });
+    if (newPassword.length < 8) return res.status(400).json({ message: 'New password must contain at least 8 characters.' });
+
+    const user = await User.findById(req.user._id).select('+password');
+    const matches = user ? await bcrypt.compare(currentPassword, user.password) : false;
+    if (!matches) return res.status(400).json({ message: 'Current password is incorrect.' });
+    user.password = await bcrypt.hash(newPassword, 12);
+    await user.save();
+    return res.json({ message: 'Password updated successfully.' });
+  } catch (error) {
+    next(error);
+  }
+}

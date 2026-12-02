@@ -51,6 +51,11 @@ export default function App() {
   const [formType, setFormType] = useState(null);
   const [editingId, setEditingId] = useState(null);
   const [initialForm, setInitialForm] = useState({});
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
+  const [passwordForm, setPasswordForm] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
+  const [passwordSaving, setPasswordSaving] = useState(false);
+  const [passwordError, setPasswordError] = useState('');
 
   const loadData = useCallback(async (showLoader = true, role = user?.role || 'OWNER') => {
     if (showLoader) setLoading(true);
@@ -123,6 +128,20 @@ export default function App() {
     } }
   ]);
 
+  const updatePassword = async () => {
+    setPasswordError('');
+    if (!passwordForm.currentPassword || !passwordForm.newPassword) return setPasswordError('Enter your current and new password.');
+    if (passwordForm.newPassword.length < 8) return setPasswordError('New password must contain at least 8 characters.');
+    if (passwordForm.newPassword !== passwordForm.confirmPassword) return setPasswordError('The new passwords do not match.');
+    setPasswordSaving(true);
+    try {
+      const result = await apiRequest('/auth/password', { method: 'PATCH', body: JSON.stringify({ currentPassword: passwordForm.currentPassword, newPassword: passwordForm.newPassword }) });
+      setPasswordOpen(false); setAccountOpen(false); setPasswordForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
+      Alert.alert('Password changed', result.message || 'Your password has been updated.');
+    } catch (error) { setPasswordError(error.message); }
+    finally { setPasswordSaving(false); }
+  };
+
   const openForm = (type, item = null) => {
     if (!horses.length && ['care', 'appointment', 'feeding', 'training'].includes(type)) {
       Alert.alert('Add a horse first', 'Create a horse profile before adding care or appointments.');
@@ -193,7 +212,7 @@ export default function App() {
       <StatusBar barStyle="dark-content" backgroundColor={C.bg} />
       <View style={s.header}>
         <View style={s.brandLine}><View style={s.brandIcon}><Text style={s.brandHeart}>♥</Text></View><View><Text style={s.brandName}>horse haven</Text><Text style={s.brandCaption}>CARE, MADE SIMPLE</Text></View></View>
-        <Pressable onPress={signOut} style={s.avatar}><Text style={s.avatarText}>{user?.name?.slice(0, 1)?.toUpperCase() || 'H'}</Text></Pressable>
+        <Pressable onPress={() => { setAccountOpen(true); setPasswordOpen(false); }} style={s.avatar} accessibilityRole="button" accessibilityLabel="Account options"><Text style={s.avatarText}>{user?.name?.slice(0, 1)?.toUpperCase() || 'H'}</Text></Pressable>
       </View>
       <View style={s.screenTitleRow}><View><Text style={s.screenKicker}>{user?.role === 'ADMIN' ? 'PLATFORM CONTROL' : user?.role === 'VET' ? 'CLINICAL WORKSPACE' : tab === 'home' ? 'YOUR STABLE, AT A GLANCE' : 'HORSE HAVEN WORKSPACE'}</Text><Text style={s.screenTitle}>{user?.role === 'ADMIN' ? 'Admin console' : user?.role === 'VET' ? 'Vet desk' : tab === 'home' ? `Hello, ${user?.name?.split(' ')[0] || 'friend'}` : TABS.find((item) => item.key === tab)?.label}</Text></View><Pressable onPress={() => { setRefreshing(true); loadData(false); }} style={s.refreshButton}><Text style={s.refreshText}>↻</Text></Pressable></View>
       {loading ? <View style={s.loadingBox}><ActivityIndicator color={C.green} /><Text style={s.mutedText}>Loading your stable...</Text></View> : <ScrollView contentContainerStyle={s.scrollContent} showsVerticalScrollIndicator={false}>
@@ -208,8 +227,34 @@ export default function App() {
       </ScrollView>}
       <View style={s.tabBar}>{(user?.role === 'ADMIN' ? ADMIN_TABS : user?.role === 'VET' ? VET_TABS : TABS).map((item) => <Pressable key={item.key} onPress={() => setTab(item.key)} style={[s.tabItem, tab === item.key && s.tabItemActive]}><Text style={[s.tabIcon, tab === item.key && s.tabIconActive]}>{item.icon}</Text><Text style={[s.tabLabel, tab === item.key && s.tabLabelActive]}>{item.label}</Text></Pressable>)}</View>
       <FormSheet visible={!!formType} type={formType} initial={initialForm} editing={!!editingId} horses={horses} vets={vets} onClose={closeForm} onSave={saveForm} />
+      <AccountSheet visible={accountOpen} passwordOpen={passwordOpen} setPasswordOpen={setPasswordOpen} user={user} onClose={() => { setAccountOpen(false); setPasswordOpen(false); setPasswordError(''); }} onSignOut={() => { setAccountOpen(false); signOut(); }} passwordForm={passwordForm} setPasswordForm={setPasswordForm} passwordError={passwordError} passwordSaving={passwordSaving} onUpdatePassword={updatePassword} />
     </SafeAreaView>
   );
+}
+
+function AccountSheet({ visible, passwordOpen, setPasswordOpen, user, onClose, onSignOut, passwordForm, setPasswordForm, passwordError, passwordSaving, onUpdatePassword }) {
+  const update = (key, value) => setPasswordForm((old) => ({ ...old, [key]: value }));
+  return <RNModal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+    <Pressable style={s.modalOverlay} onPress={onClose}>
+      <Pressable style={s.accountSheet} onPress={() => {}}>
+        <View style={s.sheetHandle} />
+        <View style={s.sheetHeading}><View><Text style={s.sheetEyebrow}>YOUR ACCOUNT</Text><Text style={s.sheetTitle}>{passwordOpen ? 'Change password' : 'Account options'}</Text></View><Pressable onPress={onClose} style={s.sheetClose}><Text style={s.sheetCloseText}>×</Text></Pressable></View>
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.formScroll}>
+          {passwordOpen ? <>
+            {[[ 'currentPassword', 'Current password' ], [ 'newPassword', 'New password' ], [ 'confirmPassword', 'Confirm new password' ]].map(([key, label]) => <View key={key} style={s.formField}><Text style={s.formLabel}>{label}</Text><TextInput value={passwordForm[key]} onChangeText={(value) => update(key, value)} secureTextEntry autoCapitalize="none" placeholder={label} placeholderTextColor="#ADB7AD" style={s.formInput} /></View>)}
+            {passwordError ? <Text style={s.errorText}>{passwordError}</Text> : null}
+            <Pressable onPress={onUpdatePassword} disabled={passwordSaving} style={[s.primaryButton, passwordSaving && { opacity: 0.7 }]}><Text style={s.primaryButtonText}>{passwordSaving ? 'Updating...' : 'Update password'}</Text></Pressable>
+            <Pressable onPress={() => { setPasswordOpen(false); }} style={s.cancelButton}><Text style={s.cancelText}>Back to account</Text></Pressable>
+          </> : <>
+            <View style={s.accountIdentity}><View style={s.avatar}><Text style={s.avatarText}>{user?.name?.slice(0, 1)?.toUpperCase() || 'H'}</Text></View><View style={s.accountIdentityText}><Text style={s.accountName}>{user?.name || 'Horse Haven user'}</Text><Text style={s.accountEmail}>{user?.email || ''}</Text></View></View>
+            <Pressable style={s.accountAction} onPress={() => setPasswordOpen(true)}><Text style={s.accountActionIcon}>⌑</Text><View style={s.accountActionText}><Text style={s.accountActionTitle}>Change password</Text><Text style={s.accountActionHint}>Update your sign-in password</Text></View><Text style={s.accountChevron}>›</Text></Pressable>
+            <Pressable style={s.accountAction} onPress={() => Alert.alert('Horse Haven', 'For help, contact your stable administrator.')}><Text style={s.accountActionIcon}>?</Text><View style={s.accountActionText}><Text style={s.accountActionTitle}>Help & support</Text><Text style={s.accountActionHint}>Get help using Horse Haven</Text></View><Text style={s.accountChevron}>›</Text></Pressable>
+            <Pressable style={s.accountLogout} onPress={onSignOut}><Text style={s.accountLogoutText}>Log out</Text></Pressable>
+          </>}
+        </ScrollView>
+      </Pressable>
+    </Pressable>
+  </RNModal>;
 }
 
 function AuthScreen({ mode, setMode, form, setForm, error, loading, onSubmit }) {
@@ -508,8 +553,8 @@ const s = StyleSheet.create({
   tipHeart: { width: 34, height: 34, borderRadius: 10, overflow: 'hidden', textAlign: 'center', textAlignVertical: 'center', backgroundColor: '#DBE8D7', color: '#648468', fontSize: 22 },
   tipTitle: { color: '#3E5944', fontSize: 10, fontWeight: '800' }, tipText: { color: '#87998A', fontSize: 8, marginTop: 3, lineHeight: 12 },
   footerText: { textAlign: 'center', color: '#A7B1A8', fontSize: 8, marginTop: 22, marginBottom: 4 },
-  tabBar: { height: 65, backgroundColor: C.paper, borderTopWidth: 1, borderTopColor: C.line, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', paddingBottom: Platform.OS === 'ios' ? 3 : 0 },
-  tabItem: { flex: 1, height: 56, alignItems: 'center', justifyContent: 'center', gap: 3 }, tabItemActive: { backgroundColor: '#F0F5EE', borderRadius: 11, marginHorizontal: 4 },
+  tabBar: { height: 140, backgroundColor: C.paper, borderTopWidth: 1, borderTopColor: C.line, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', paddingBottom: Platform.OS === 'ios' ? 3 : 0 },
+  tabItem: { flex: 1, height: 56, alignItems: 'center', justifyContent: 'center', gap: 3, transform: [{ translateY: -5 }] }, tabItemActive: { backgroundColor: '#F0F5EE', borderRadius: 11, marginHorizontal: 4 },
   tabIcon: { color: '#9BA79D', fontSize: 20, lineHeight: 23 }, tabIconActive: { color: C.green },
   tabLabel: { color: '#9BA79D', fontSize: 8, fontWeight: '600' }, tabLabelActive: { color: C.green, fontWeight: '800' },
   screenDescription: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 13 },
@@ -546,6 +591,9 @@ const s = StyleSheet.create({
   authSwitchRow: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', marginTop: 18 }, authSwitchText: { color: '#557B5D', fontWeight: '800', fontSize: 10 },
   demoCard: { marginTop: 18, backgroundColor: '#EDF3E9', borderRadius: 11, padding: 12 }, demoTitle: { color: '#58705D', fontSize: 10, fontWeight: '800' }, demoText: { color: '#8A9A8B', fontSize: 8, marginTop: 4 }, errorText: { color: '#B05649', backgroundColor: '#FFF0ED', borderRadius: 9, padding: 9, fontSize: 9, marginBottom: 11 },
   modalOverlay: { flex: 1, backgroundColor: 'rgba(28,44,33,.45)', justifyContent: 'flex-end' }, sheet: { backgroundColor: C.bg, borderTopLeftRadius: 22, borderTopRightRadius: 22, maxHeight: '92%', paddingHorizontal: 18, paddingTop: 10, paddingBottom: Platform.OS === 'ios' ? 25 : 13 },
+  accountSheet: { backgroundColor: C.bg, borderTopLeftRadius: 22, borderTopRightRadius: 22, maxHeight: '82%', paddingHorizontal: 18, paddingTop: 10, paddingBottom: Platform.OS === 'ios' ? 25 : 13 },
+  accountIdentity: { flexDirection: 'row', alignItems: 'center', gap: 11, backgroundColor: C.paper, borderRadius: 13, padding: 13, marginBottom: 12 }, accountIdentityText: { flex: 1 }, accountName: { color: C.ink, fontSize: 12, fontWeight: '800' }, accountEmail: { color: C.muted, fontSize: 9, marginTop: 3 },
+  accountAction: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 11, backgroundColor: C.paper, borderRadius: 12, paddingHorizontal: 13, marginBottom: 8 }, accountActionIcon: { width: 30, height: 30, borderRadius: 9, overflow: 'hidden', textAlign: 'center', textAlignVertical: 'center', color: C.green, backgroundColor: C.greenSoft, fontSize: 18, fontWeight: '800' }, accountActionText: { flex: 1 }, accountActionTitle: { color: C.ink, fontSize: 10, fontWeight: '800' }, accountActionHint: { color: C.muted, fontSize: 8, marginTop: 3 }, accountChevron: { color: '#9BA79D', fontSize: 24 }, accountLogout: { minHeight: 45, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F8EDEA', borderRadius: 11, marginTop: 5 }, accountLogoutText: { color: C.danger, fontSize: 10, fontWeight: '800' },
   sheetHandle: { width: 38, height: 4, backgroundColor: '#D9E0D6', borderRadius: 4, alignSelf: 'center', marginBottom: 14 }, sheetHeading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: C.line, paddingBottom: 13, marginBottom: 12 },
   sheetEyebrow: { color: '#91A093', fontSize: 7, fontWeight: '800', letterSpacing: 1.5 }, sheetTitle: { color: C.ink, fontSize: 18, fontWeight: '800', marginTop: 4 }, sheetClose: { width: 31, height: 31, borderRadius: 10, backgroundColor: '#E9EEE6', alignItems: 'center', justifyContent: 'center' }, sheetCloseText: { color: '#748477', fontSize: 23, lineHeight: 25 },
   formScroll: { paddingBottom: 14 }, formField: { marginBottom: 12 }, formLabel: { color: '#6F8073', fontSize: 9, fontWeight: '800', marginBottom: 6 }, formInput: { backgroundColor: C.paper, borderColor: C.line, borderWidth: 1, borderRadius: 9, minHeight: 42, paddingHorizontal: 11, color: C.ink, fontSize: 10 }, multilineInput: { minHeight: 72, textAlignVertical: 'top', paddingTop: 10 },

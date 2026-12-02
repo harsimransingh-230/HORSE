@@ -14,6 +14,11 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.horsehaven.mobile"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "106a8932-fef0-4b2c-9236-70f7dc78f6ae"
+      }
     }
   }
 }
