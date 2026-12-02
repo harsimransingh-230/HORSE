@@ -5,6 +5,14 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
+    "plugins": [
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Allow Horse Haven to record your horse's route and live speed while tracking a ride."
+        }
+      ]
+    ],
     "splash": {
       "backgroundColor": "#F4F6F0"
     },

@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import * as Location from 'expo-location';
 import {
   ActivityIndicator, Alert, KeyboardAvoidingView, Modal as RNModal, Platform, Pressable,
-  SafeAreaView, ScrollView, StatusBar, StyleSheet, Text, TextInput, View
+  SafeAreaView, ScrollView, StatusBar, StyleSheet, Text, TextInput, View, useWindowDimensions
 } from 'react-native';
 import { apiRequest, clearToken, getToken, saveToken } from './api';
 
@@ -17,6 +18,7 @@ const TABS = [
   { key: 'horses', label: 'Horses', icon: '♞' },
   { key: 'care', label: 'Care', icon: '♡' },
   { key: 'appointments', label: 'Visits', icon: '▦' },
+  { key: 'track', label: 'Track', icon: '⌖' },
   { key: 'more', label: 'More', icon: '•••' }
 ];
 const ADMIN_TABS = [{ key: 'admin', label: 'Admin', icon: '◆' }];
@@ -27,6 +29,7 @@ const shortDate = (value) => value ? new Date(value).toLocaleDateString('en-IN',
 
 export default function App() {
   const [token, setToken] = useState(null);
+  const [booting, setBooting] = useState(true);
   const [user, setUser] = useState(null);
   const [tab, setTab] = useState('home');
   const [authMode, setAuthMode] = useState('login');
@@ -56,6 +59,7 @@ export default function App() {
   const [passwordForm, setPasswordForm] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
   const [passwordSaving, setPasswordSaving] = useState(false);
   const [passwordError, setPasswordError] = useState('');
+  const [activities, setActivities] = useState([]);
 
   const loadData = useCallback(async (showLoader = true, role = user?.role || 'OWNER') => {
     if (showLoader) setLoading(true);
@@ -70,12 +74,12 @@ export default function App() {
         setVetOverview(summary); setAppointments(visitData.appointments || []); setHorses(horseData.horses || []); setTab('vet');
         return;
       }
-      const [dash, horseData, careData, appointmentData, feedingData, trainingData, expenseData, inventoryData, reminderData, vetData] = await Promise.all([
+      const [dash, horseData, careData, appointmentData, feedingData, trainingData, expenseData, inventoryData, reminderData, vetData, activityData] = await Promise.all([
         apiRequest('/dashboard'), apiRequest('/horses'), apiRequest('/care-records'), apiRequest('/appointments'),
-        apiRequest('/feeding-plans'), apiRequest('/training-sessions'), apiRequest('/expenses'), apiRequest('/inventory'), apiRequest('/reminders'), apiRequest('/directory/vets')
+        apiRequest('/feeding-plans'), apiRequest('/training-sessions'), apiRequest('/expenses'), apiRequest('/inventory'), apiRequest('/reminders'), apiRequest('/directory/vets'), apiRequest('/activities')
       ]);
       setDashboard(dash); setHorses(horseData.horses || []); setRecords(careData.records || []); setAppointments(appointmentData.appointments || []);
-      setFeedingPlans(feedingData.items || []); setTrainingSessions(trainingData.items || []); setExpenses(expenseData.items || []); setInventory(inventoryData.items || []); setReminders(reminderData.reminders || []); setVets(vetData.vets || []);
+      setFeedingPlans(feedingData.items || []); setTrainingSessions(trainingData.items || []); setExpenses(expenseData.items || []); setInventory(inventoryData.items || []); setReminders(reminderData.reminders || []); setVets(vetData.vets || []); setActivities(activityData.activities || []);
     } catch (error) {
       Alert.alert('Could not load your workspace', error.message);
     } finally {
@@ -86,15 +90,17 @@ export default function App() {
 
   useEffect(() => {
     (async () => {
-      const saved = await getToken();
-      if (!saved) return;
       try {
+        const saved = await getToken();
+        if (!saved) return;
         const result = await apiRequest('/auth/me');
         setToken(saved);
         setUser(result.user);
         await loadData(false, result.user.role);
       } catch {
         await clearToken();
+      } finally {
+        setBooting(false);
       }
     })();
   }, [loadData]);
@@ -123,7 +129,7 @@ export default function App() {
   const signOut = () => Alert.alert('Sign out?', 'You can sign back in any time.', [
     { text: 'Cancel', style: 'cancel' },
     { text: 'Sign out', style: 'destructive', onPress: async () => {
-      await clearToken(); setToken(null); setUser(null); setDashboard(null);
+      await clearToken(); setToken(null); setUser(null); setDashboard(null); setActivities([]);
       setHorses([]); setRecords([]); setAppointments([]); setFeedingPlans([]); setTrainingSessions([]); setExpenses([]); setInventory([]); setReminders([]); setVets([]); setAdminOverview(null); setAdminUsers([]); setVetOverview(null); setTab('home');
     } }
   ]);
@@ -202,6 +208,7 @@ export default function App() {
     } }
   ]);
 
+  if (booting) return <LaunchScreen />;
   if (!token) return <AuthScreen
     mode={authMode} setMode={setAuthMode} form={authForm} setForm={setAuthForm}
     error={authError} loading={authLoading} onSubmit={handleAuth}
@@ -222,6 +229,7 @@ export default function App() {
         {user?.role === 'OWNER' && tab === 'horses' && <HorsesScreen horses={horses} onAdd={() => openForm('horse')} onEdit={(item) => openForm('horse', item)} onDelete={(item) => deleteItem('horse', item)} />}
         {user?.role === 'OWNER' && tab === 'care' && <CareScreen records={records} horses={horses} onAdd={() => openForm('care')} onEdit={(item) => openForm('care', item)} onDelete={(item) => deleteItem('care', item)} />}
         {user?.role === 'OWNER' && tab === 'appointments' && <AppointmentsScreen appointments={appointments} horses={horses} onAdd={() => openForm('appointment')} onEdit={(item) => openForm('appointment', item)} onDelete={(item) => deleteItem('appointment', item)} />}
+        {user?.role === 'OWNER' && <View style={{ display: tab === 'track' ? 'flex' : 'none' }}><ActivityTracker horses={horses} activities={activities} onSaved={(activity) => setActivities((items) => [activity, ...items])} onDeleted={(id) => setActivities((items) => items.filter((activity) => activity._id !== id))} /></View>}
         {user?.role === 'OWNER' && tab === 'more' && <MoreScreen feedingPlans={feedingPlans} trainingSessions={trainingSessions} expenses={expenses} inventory={inventory} reminders={reminders} onAdd={openForm} onEdit={openForm} onDelete={deleteItem} />}
         <Text style={s.footerText}>Made for the love of horses  ♥</Text>
       </ScrollView>}
@@ -231,6 +239,138 @@ export default function App() {
     </SafeAreaView>
   );
 }
+
+function ActivityTracker({ horses, activities, onSaved, onDeleted }) {
+  const [selectedHorse, setSelectedHorse] = useState('');
+  const [route, setRoute] = useState([]);
+  const [tracking, setTracking] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [elapsed, setElapsed] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const watcher = React.useRef(null);
+  const startedAt = React.useRef(null);
+  const runningSince = React.useRef(null);
+  const elapsedBeforePause = React.useRef(0);
+  const routeRef = React.useRef([]);
+
+  useEffect(() => () => { watcher.current?.remove(); }, []);
+  useEffect(() => {
+    if (!tracking || paused) return undefined;
+    const timer = setInterval(() => setElapsed(Math.floor((Date.now() - runningSince.current) / 1000) + elapsedBeforePause.current), 1000);
+    return () => clearInterval(timer);
+  }, [tracking, paused]);
+
+  const beginGps = async () => {
+    const permission = await Location.requestForegroundPermissionsAsync();
+    if (permission.status !== 'granted') throw new Error('Allow location access to record a GPS ride.');
+    const first = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.BestForNavigation });
+    const initial = { latitude: first.coords.latitude, longitude: first.coords.longitude, altitude: first.coords.altitude, speed: Math.max(0, first.coords.speed || 0), accuracy: first.coords.accuracy, timestamp: new Date(first.timestamp).toISOString() };
+    routeRef.current = [initial]; setRoute([initial]);
+    const now = Date.now(); startedAt.current = now; runningSince.current = now; elapsedBeforePause.current = 0; setElapsed(0); setPaused(false); setTracking(true); setError('');
+    watcher.current = await Location.watchPositionAsync({ accuracy: Location.Accuracy.BestForNavigation, timeInterval: 1000, distanceInterval: 3 }, (location) => {
+      const point = { latitude: location.coords.latitude, longitude: location.coords.longitude, altitude: location.coords.altitude, speed: Math.max(0, location.coords.speed || 0), accuracy: location.coords.accuracy, timestamp: new Date(location.timestamp).toISOString() };
+      const previous = routeRef.current[routeRef.current.length - 1];
+      if (point.accuracy > 50 || !previous) return;
+      const seconds = Math.max(0.1, (Date.parse(point.timestamp) - Date.parse(previous.timestamp)) / 1000);
+      const step = haversineMeters(previous, point);
+      if (step / seconds > 25) return;
+      if (!point.speed) point.speed = step / seconds;
+      routeRef.current = [...routeRef.current, point]; setRoute(routeRef.current);
+    });
+  };
+  const start = async () => {
+    if (!selectedHorse) { setError('Choose a horse before starting.'); return; }
+    try { setError(''); await beginGps(); }
+    catch (issue) { setError(issue.message || 'Could not start GPS tracking.'); }
+  };
+  const resume = async () => {
+    try {
+      const permission = await Location.requestForegroundPermissionsAsync();
+      if (permission.status !== 'granted') throw new Error('Allow location access to resume tracking.');
+      runningSince.current = Date.now(); setPaused(false);
+      watcher.current = await Location.watchPositionAsync({ accuracy: Location.Accuracy.BestForNavigation, timeInterval: 1000, distanceInterval: 3 }, (location) => {
+        const point = { latitude: location.coords.latitude, longitude: location.coords.longitude, altitude: location.coords.altitude, speed: Math.max(0, location.coords.speed || 0), accuracy: location.coords.accuracy, timestamp: new Date(location.timestamp).toISOString() };
+        const previous = routeRef.current[routeRef.current.length - 1]; if (point.accuracy > 50 || !previous) return;
+        const seconds = Math.max(0.1, (Date.parse(point.timestamp) - Date.parse(previous.timestamp)) / 1000); const step = haversineMeters(previous, point);
+        if (step / seconds > 25) return; if (!point.speed) point.speed = step / seconds;
+        routeRef.current = [...routeRef.current, point]; setRoute(routeRef.current);
+      });
+    } catch (issue) { setError(issue.message || 'Could not resume GPS tracking.'); }
+  };
+  const pause = () => {
+    elapsedBeforePause.current += Math.floor((Date.now() - runningSince.current) / 1000); setElapsed(elapsedBeforePause.current);
+    watcher.current?.remove(); watcher.current = null; setPaused(true);
+  };
+  const finish = async () => {
+    watcher.current?.remove(); watcher.current = null;
+    const durationSeconds = elapsedBeforePause.current + (paused ? 0 : Math.floor((Date.now() - runningSince.current) / 1000));
+    const distanceMeters = route.slice(1).reduce((sum, point, index) => sum + haversineMeters(route[index], point), 0);
+    const maxSpeedKph = route.reduce((max, point) => Math.max(max, (point.speed || 0) * 3.6), 0);
+    if (route.length < 2) { setTracking(false); setPaused(false); setError('The ride needs at least two GPS points to save.'); return; }
+    setSaving(true); setError('');
+    try {
+      const { activity } = await apiRequest('/activities', { method: 'POST', body: JSON.stringify({ horse: selectedHorse, startedAt: new Date(startedAt.current).toISOString(), endedAt: new Date().toISOString(), durationSeconds, distanceMeters, averageSpeedKph: durationSeconds ? distanceMeters / durationSeconds * 3.6 : 0, maxSpeedKph, route }) });
+      onSaved(activity); setRoute([]); routeRef.current = []; setTracking(false); setPaused(false); setElapsed(0);
+    } catch (issue) { setError(issue.message || 'Could not save this ride.'); }
+    finally { setSaving(false); }
+  };
+  const deleteHistoryActivity = (activity) => Alert.alert('Delete this ride?', 'This GPS activity and its route will be removed from your history.', [
+    { text: 'Cancel', style: 'cancel' },
+    { text: 'Delete', style: 'destructive', onPress: async () => {
+      try {
+        await apiRequest(`/activities/${activity._id}`, { method: 'DELETE' });
+        onDeleted(activity._id);
+      } catch (issue) { Alert.alert('Could not delete ride', issue.message); }
+    } }
+  ]);
+
+  const distance = route.slice(1).reduce((sum, point, index) => sum + haversineMeters(route[index], point), 0);
+  const currentSpeed = route.length ? route[route.length - 1].speed * 3.6 : 0;
+  const maxSpeed = route.reduce((max, point) => Math.max(max, (point.speed || 0) * 3.6), 0);
+  const avgSpeed = elapsed ? distance / elapsed * 3.6 : 0;
+  return <>
+    <View style={s.trackIntro}><Text style={s.heroKicker}>GPS HORSE ACTIVITY</Text><Text style={s.trackTitle}>Ride tracker</Text><Text style={s.trackSubtitle}>Record your horse’s speed, distance and route.</Text></View>
+    {!tracking && <View style={s.trackHorsePicker}><Text style={s.formLabel}>HORSE</Text><ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.optionWrap}>{horses.map((horse) => <Pressable key={horse._id} onPress={() => setSelectedHorse(horse._id)} style={[s.optionChip, selectedHorse === horse._id && s.optionChipActive]}><Text style={[s.optionText, selectedHorse === horse._id && s.optionTextActive]}>{horse.name}</Text></Pressable>)}</ScrollView>{!horses.length && <Text style={s.rowSubtitle}>Add a horse profile before tracking a ride.</Text>}</View>}
+    {tracking ? <>
+      <View style={s.trackMetrics}><TrackMetric label="SPEED" value={`${currentSpeed.toFixed(1)}`} unit="km/h"/><TrackMetric label="DISTANCE" value={distance >= 1000 ? (distance / 1000).toFixed(2) : Math.round(distance)} unit={distance >= 1000 ? 'km' : 'm'}/><TrackMetric label="DURATION" value={formatDuration(elapsed)} unit=""/></View>
+      <View style={s.trackMetrics}><TrackMetric label="AVERAGE" value={avgSpeed.toFixed(1)} unit="km/h"/><TrackMetric label="MAX SPEED" value={maxSpeed.toFixed(1)} unit="km/h"/><TrackMetric label="GPS POINTS" value={route.length} unit=""/></View>
+      <RoutePreview route={route}/>
+      <View style={s.trackControls}>{paused ? <Pressable style={s.primaryButton} onPress={resume}><Text style={s.primaryButtonText}>Resume ride</Text></Pressable> : <Pressable style={s.pauseButton} onPress={pause}><Text style={s.pauseButtonText}>Pause</Text></Pressable>}<Pressable disabled={saving} style={s.stopButton} onPress={finish}><Text style={s.stopButtonText}>{saving ? 'Saving ride...' : 'Finish & save'}</Text></Pressable></View>
+    </> : <Pressable disabled={!horses.length} style={[s.primaryButton, !horses.length && { opacity: 0.55 }]} onPress={start}><Text style={s.primaryButtonText}>Start GPS ride</Text></Pressable>}
+    {error ? <Text style={s.errorText}>{error}</Text> : null}
+    <View style={s.activityHistoryHead}><Text style={s.sectionTitle}>Activity history</Text><Text style={s.rowSubtitle}>{activities.length} rides</Text></View>
+    {!activities.length ? <EmptyMini title="No rides recorded yet" subtitle="Your saved GPS rides will appear here."/> : activities.map((activity) => <ActivityHistoryCard key={activity._id} activity={activity} onDelete={() => deleteHistoryActivity(activity)}/>)}
+  </>;
+}
+
+function TrackMetric({ label, value, unit }) {
+  return <View style={s.trackMetric}><Text style={s.trackMetricLabel}>{label}</Text><Text style={s.trackMetricValue}>{value}<Text style={s.trackMetricUnit}>{unit ? ` ${unit}` : ''}</Text></Text></View>;
+}
+
+function RoutePreview({ route }) {
+  const { width: screenWidth } = useWindowDimensions();
+  if (!route.length) return null;
+  const width = Math.max(220, screenWidth - 76), height = 150, inset = 18;
+  const latitudes = route.map((point) => point.latitude), longitudes = route.map((point) => point.longitude);
+  const minLat = Math.min(...latitudes), maxLat = Math.max(...latitudes), minLon = Math.min(...longitudes), maxLon = Math.max(...longitudes);
+  const spanLat = maxLat - minLat || 0.00001, spanLon = maxLon - minLon || 0.00001;
+  const points = route.length > 90 ? route.filter((_, index) => index % Math.ceil(route.length / 90) === 0 || index === route.length - 1) : route;
+  const coords = points.map((point) => ({ x: inset + ((point.longitude - minLon) / spanLon) * (width - inset * 2), y: height - inset - ((point.latitude - minLat) / spanLat) * (height - inset * 2) }));
+  return <View style={s.routeCard}><View style={s.routeHeader}><Text style={s.sectionTitle}>GPS route</Text><Text style={s.rowSubtitle}>Live path · {route.length} points</Text></View><View style={s.routeCanvas}>{coords.slice(1).map((point, index) => { const from = coords[index], dx = point.x - from.x, dy = point.y - from.y, length = Math.hypot(dx, dy); return <View key={`line-${index}`} style={[s.routeSegment, { left: (from.x + point.x - length) / 2, top: (from.y + point.y) / 2 - 1.5, width: length, transform: [{ rotate: `${Math.atan2(dy, dx)}rad` }] }]}/>; })}<View style={[s.routePin, { left: coords[0].x - 5, top: coords[0].y - 5, backgroundColor: '#83A66B' }]}/><View style={[s.routePin, { left: coords[coords.length - 1].x - 6, top: coords[coords.length - 1].y - 6, backgroundColor: C.green, width: 12, height: 12 }]}/></View></View>;
+}
+
+function ActivityHistoryCard({ activity, onDelete }) {
+  return <View style={s.activityHistoryCard}><View style={s.activityHistoryTop}><View style={{ flex: 1 }}><Text style={s.rowTitle}>{activity.horse?.name || 'Horse'} · GPS ride</Text><Text style={s.rowSubtitle}>{new Date(activity.startedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })} · {new Date(activity.startedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</Text></View><Text style={s.activityDistance}>{(activity.distanceMeters / 1000).toFixed(2)} km</Text><Pressable onPress={onDelete} style={s.activityDeleteButton} accessibilityRole="button" accessibilityLabel="Delete ride"><Text style={s.activityDeleteText}>Delete</Text></Pressable></View><Text style={s.activityStats}>{formatDuration(activity.durationSeconds)} · Avg {Number(activity.averageSpeedKph).toFixed(1)} km/h · Max {Number(activity.maxSpeedKph).toFixed(1)} km/h · {activity.route?.length || 0} GPS points</Text><RoutePreview route={activity.route || []}/></View>;
+}
+
+function haversineMeters(a, b) {
+  const radians = (degrees) => degrees * Math.PI / 180;
+  const dLat = radians(b.latitude - a.latitude), dLon = radians(b.longitude - a.longitude);
+  const value = Math.sin(dLat / 2) ** 2 + Math.cos(radians(a.latitude)) * Math.cos(radians(b.latitude)) * Math.sin(dLon / 2) ** 2;
+  return 6371000 * 2 * Math.atan2(Math.sqrt(value), Math.sqrt(1 - value));
+}
+function formatDuration(seconds) { return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`; }
 
 function AccountSheet({ visible, passwordOpen, setPasswordOpen, user, onClose, onSignOut, passwordForm, setPasswordForm, passwordError, passwordSaving, onUpdatePassword }) {
   const update = (key, value) => setPasswordForm((old) => ({ ...old, [key]: value }));
@@ -257,11 +397,25 @@ function AccountSheet({ visible, passwordOpen, setPasswordOpen, user, onClose, o
   </RNModal>;
 }
 
+function LaunchScreen() {
+  return <SafeAreaView style={s.launchSafe}>
+    <StatusBar barStyle="dark-content" backgroundColor={C.bg} />
+    <View style={s.launchContent}>
+      <View style={s.launchMark}><Text style={s.launchHeart}>♥</Text></View>
+      <Text style={s.launchName}>horse haven</Text>
+      <Text style={s.launchCaption}>CARE, MADE SIMPLE</Text>
+      <View style={s.launchArt}><View style={s.launchSun}/><View style={s.launchHill}/><Text style={s.launchHorse}>🐎</Text></View>
+      <Text style={s.launchTagline}>A happier, healthier herd starts here.</Text>
+      <ActivityIndicator color={C.green} size="small" style={{ marginTop: 20 }}/>
+    </View>
+  </SafeAreaView>;
+}
+
 function AuthScreen({ mode, setMode, form, setForm, error, loading, onSubmit }) {
   const isRegister = mode === 'register';
   const update = (key, value) => setForm((old) => ({ ...old, [key]: value }));
   return <SafeAreaView style={s.authSafe}><StatusBar barStyle="dark-content" backgroundColor={C.bg} /><ScrollView contentContainerStyle={s.authScroll} keyboardShouldPersistTaps="handled">
-    <View style={s.authTop}><View style={s.brandIconLarge}><Text style={s.brandHeartLarge}>♥</Text></View><Text style={s.authBrand}>horse haven</Text><Text style={s.brandCaption}>CARE, MADE SIMPLE</Text></View>
+    <View style={s.authTop}><View style={s.brandIconLarge}><Text style={s.brandHeartLarge}>♥</Text></View><View style={s.authBrandBlock}><Text style={s.authBrand}>horse haven</Text><Text style={s.authBrandCaption}>CARE, MADE SIMPLE</Text></View></View>
     <View style={s.authArt}><View style={s.authSun} /><View style={s.authHillA} /><View style={s.authHillB} /><Text style={s.authHorse}>🐎</Text><View style={s.authBadge}><Text style={s.authBadgeText}>♥  CARE IS LOVE</Text></View></View>
     <View style={s.authIntro}><Text style={s.authKicker}>{isRegister ? 'A LOVELY PLACE TO BEGIN' : 'WELCOME BACK'}</Text><Text style={s.authTitle}>{isRegister ? 'Make room for\ngood horse care.' : 'Your stable,\nright where you left it.'}</Text><Text style={s.authSubtitle}>{isRegister ? 'Bring every horse profile and care reminder into one organised home.' : 'Sign in to keep every little detail of their care close.'}</Text></View>
     {error ? <Text style={s.errorText}>{error}</Text> : null}
@@ -553,6 +707,10 @@ const s = StyleSheet.create({
   tipHeart: { width: 34, height: 34, borderRadius: 10, overflow: 'hidden', textAlign: 'center', textAlignVertical: 'center', backgroundColor: '#DBE8D7', color: '#648468', fontSize: 22 },
   tipTitle: { color: '#3E5944', fontSize: 10, fontWeight: '800' }, tipText: { color: '#87998A', fontSize: 8, marginTop: 3, lineHeight: 12 },
   footerText: { textAlign: 'center', color: '#A7B1A8', fontSize: 8, marginTop: 22, marginBottom: 4 },
+  trackIntro: { backgroundColor: '#344F40', borderRadius: 16, padding: 17, marginBottom: 13 }, trackTitle: { color: '#fff', fontSize: 22, fontWeight: '800', marginTop: 6 }, trackSubtitle: { color: '#D1DED1', fontSize: 9, marginTop: 4 }, trackHorsePicker: { backgroundColor: C.paper, borderRadius: 13, padding: 13, marginBottom: 12 },
+  trackMetrics: { flexDirection: 'row', gap: 8, marginBottom: 8 }, trackMetric: { flex: 1, minHeight: 66, backgroundColor: C.paper, borderWidth: 1, borderColor: C.line, borderRadius: 11, padding: 10, justifyContent: 'center' }, trackMetricLabel: { color: '#96A397', fontSize: 7, fontWeight: '800', letterSpacing: 0.7 }, trackMetricValue: { color: C.ink, fontSize: 16, fontWeight: '800', marginTop: 5 }, trackMetricUnit: { color: C.muted, fontSize: 8, fontWeight: '600' },
+  trackControls: { flexDirection: 'row', gap: 9, marginTop: 10, marginBottom: 7 }, pauseButton: { flex: 1, minHeight: 45, borderRadius: 11, backgroundColor: '#E9EEE6', alignItems: 'center', justifyContent: 'center' }, pauseButtonText: { color: C.green, fontSize: 10, fontWeight: '800' }, stopButton: { flex: 1.4, minHeight: 45, borderRadius: 11, backgroundColor: C.green, alignItems: 'center', justifyContent: 'center' }, stopButtonText: { color: '#fff', fontSize: 10, fontWeight: '800' },
+  routeCard: { backgroundColor: C.paper, borderWidth: 1, borderColor: C.line, borderRadius: 13, padding: 11, marginTop: 9 }, routeHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }, routeCanvas: { height: 150, borderRadius: 9, backgroundColor: '#EEF3EB', overflow: 'hidden', position: 'relative' }, routeSegment: { height: 3, backgroundColor: '#56805D', position: 'absolute', borderRadius: 3 }, routePin: { width: 10, height: 10, borderRadius: 6, borderWidth: 2, borderColor: '#fff', position: 'absolute' }, activityHistoryHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 20, marginBottom: 9 }, activityHistoryCard: { backgroundColor: C.paper, borderWidth: 1, borderColor: C.line, borderRadius: 13, padding: 11, marginBottom: 9 }, activityHistoryTop: { flexDirection: 'row', alignItems: 'center', gap: 7 }, activityDistance: { color: C.green, fontSize: 12, fontWeight: '800' }, activityDeleteButton: { paddingHorizontal: 9, paddingVertical: 6, borderRadius: 8, backgroundColor: '#F8EDEA' }, activityDeleteText: { color: C.danger, fontSize: 8, fontWeight: '800' }, activityStats: { color: C.muted, fontSize: 8, marginTop: 8 },
   tabBar: { height: 140, backgroundColor: C.paper, borderTopWidth: 1, borderTopColor: C.line, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', paddingBottom: Platform.OS === 'ios' ? 3 : 0 },
   tabItem: { flex: 1, height: 56, alignItems: 'center', justifyContent: 'center', gap: 3, transform: [{ translateY: -5 }] }, tabItemActive: { backgroundColor: '#F0F5EE', borderRadius: 11, marginHorizontal: 4 },
   tabIcon: { color: '#9BA79D', fontSize: 20, lineHeight: 23 }, tabIconActive: { color: C.green },
@@ -580,8 +738,9 @@ const s = StyleSheet.create({
   visitDate: { width: 47, height: 65, borderRadius: 10, backgroundColor: C.sand, alignItems: 'center', justifyContent: 'center' }, visitMonth: { color: C.gold, fontSize: 7, fontWeight: '800', letterSpacing: 1 }, visitDay: { color: C.gold, fontSize: 22, fontWeight: '800', lineHeight: 25 }, visitWeekday: { color: C.gold, fontSize: 7 },
   visitInfo: { flex: 1, minWidth: 0 }, visitTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5 }, visitType: { color: '#98A69A', fontSize: 7, fontWeight: '800', letterSpacing: 0.8 },
   statusChip: { color: '#638363', backgroundColor: '#EAF2E8', borderRadius: 15, paddingVertical: 4, paddingHorizontal: 7, fontSize: 7, fontWeight: '800', overflow: 'hidden' }, statusComplete: { color: '#71849A', backgroundColor: '#EDF0F4' }, statusCancel: { color: '#B27467', backgroundColor: '#FFF0ED' },
+  launchSafe: { flex: 1, backgroundColor: C.bg, alignItems: 'center', justifyContent: 'center' }, launchContent: { alignItems: 'center', paddingHorizontal: 30, width: '100%' }, launchMark: { width: 64, height: 64, borderRadius: 22, backgroundColor: '#E4EEE2', alignItems: 'center', justifyContent: 'center', marginBottom: 13 }, launchHeart: { color: C.green, fontSize: 33 }, launchName: { color: C.ink, fontSize: 25, fontWeight: '800', letterSpacing: -0.8 }, launchCaption: { color: '#91A093', fontSize: 8, letterSpacing: 2, fontWeight: '800', marginTop: 4 }, launchArt: { height: 190, width: '100%', maxWidth: 340, backgroundColor: '#344F40', borderRadius: 24, overflow: 'hidden', alignItems: 'flex-end', justifyContent: 'flex-end', paddingRight: 36, marginTop: 34 }, launchSun: { position: 'absolute', top: 23, right: 43, width: 100, height: 100, borderRadius: 50, backgroundColor: '#D8C9A3' }, launchHill: { position: 'absolute', width: '120%', height: 95, bottom: -55, left: -22, borderRadius: 100, backgroundColor: '#789174', transform: [{ rotate: '-7deg' }] }, launchHorse: { fontSize: 110, zIndex: 1, marginBottom: 2, transform: [{ scaleX: -1 }] }, launchTagline: { color: '#718174', fontSize: 11, marginTop: 21, fontWeight: '600' },
   authSafe: { flex: 1, backgroundColor: C.bg }, authScroll: { padding: 22, paddingBottom: 34 },
-  authTop: { flexDirection: 'row', alignItems: 'center', marginBottom: 20, flexWrap: 'wrap' }, brandIconLarge: { width: 42, height: 42, borderRadius: 14, backgroundColor: '#E7F0E5', alignItems: 'center', justifyContent: 'center', marginRight: 10 }, brandHeartLarge: { color: C.green, fontSize: 22 }, authBrand: { color: C.ink, fontSize: 18, fontWeight: '800', marginRight: 8 },
+  authTop: { flexDirection: 'row', alignItems: 'center', marginBottom: 22 }, brandIconLarge: { width: 45, height: 45, borderRadius: 15, backgroundColor: '#E7F0E5', alignItems: 'center', justifyContent: 'center', marginRight: 11 }, brandHeartLarge: { color: C.green, fontSize: 22 }, authBrandBlock: { justifyContent: 'center' }, authBrand: { color: C.ink, fontSize: 18, fontWeight: '800', letterSpacing: -0.4 }, authBrandCaption: { color: '#98A49A', fontSize: 7, letterSpacing: 1.6, fontWeight: '800', marginTop: 3 },
   authArt: { height: 142, backgroundColor: '#344F40', borderRadius: 17, overflow: 'hidden', position: 'relative', alignItems: 'flex-end', justifyContent: 'flex-end', paddingRight: 27, marginBottom: 20 },
   authSun: { position: 'absolute', width: 98, height: 98, borderRadius: 49, backgroundColor: '#D8C9A3', top: 17, right: 48 }, authHillA: { position: 'absolute', width: 240, height: 112, borderRadius: 120, bottom: -81, right: -53, backgroundColor: '#6D8A6D', transform: [{ rotate: '-9deg' }] }, authHillB: { position: 'absolute', width: 260, height: 105, borderRadius: 130, bottom: -88, left: -60, backgroundColor: '#8AA17C', transform: [{ rotate: '8deg' }] },
   authHorse: { fontSize: 92, zIndex: 2, marginBottom: 4, transform: [{ scaleX: -1 }] }, authBadge: { position: 'absolute', left: 14, bottom: 15, borderColor: 'rgba(255,255,255,.45)', borderWidth: 1, borderRadius: 20, paddingVertical: 6, paddingHorizontal: 9 }, authBadgeText: { color: '#EFF2E7', fontSize: 7, letterSpacing: 1, fontWeight: '800' },

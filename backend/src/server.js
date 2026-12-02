@@ -16,6 +16,7 @@ import vetRoutes from './routes/vetRoutes.js';
 import directoryRoutes from './routes/directoryRoutes.js';
 import reminderRoutes from './routes/reminderRoutes.js';
 import assistantRoutes from './routes/assistantRoutes.js';
+import activityRoutes from './routes/activityRoutes.js';
 import { errorHandler, notFound } from './middleware/errorHandler.js';
 
 const app = express();
@@ -52,6 +53,7 @@ app.use('/api/vet', vetRoutes);
 app.use('/api/directory', directoryRoutes);
 app.use('/api/reminders', reminderRoutes);
 app.use('/api/assistant', assistantRoutes);
+app.use('/api/activities', activityRoutes);
 app.use(notFound);
 app.use(errorHandler);
 
