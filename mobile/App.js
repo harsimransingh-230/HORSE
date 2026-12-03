@@ -1,10 +1,19 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import * as Location from 'expo-location';
+import * as SplashScreen from 'expo-splash-screen';
 import {
-  ActivityIndicator, Alert, KeyboardAvoidingView, Modal as RNModal, Platform, Pressable,
+  ActivityIndicator, Alert, Image, KeyboardAvoidingView, Modal as RNModal, Platform, Pressable,
   SafeAreaView, ScrollView, StatusBar, StyleSheet, Text, TextInput, View, useWindowDimensions
 } from 'react-native';
 import { apiRequest, clearToken, getToken, saveToken } from './api';
+
+const nativeSplashStartedAt = Date.now();
+SplashScreen.preventAutoHideAsync().catch(() => {});
+
+// React Native Firebase is a native module and is not present in Expo Go.
+// Load it only when phone authentication is used so the rest of the app can
+// still start in Expo Go (and in browser previews).
+const loadFirebaseAuth = () => import('@react-native-firebase/auth');
 
 const C = {
   bg: '#F4F6F0', paper: '#FFFFFF', ink: '#2D4034', muted: '#87948A',
@@ -36,6 +45,16 @@ export default function App() {
   const [authForm, setAuthForm] = useState({ name: '', email: '', password: '' });
   const [authError, setAuthError] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
+  const [phoneStep, setPhoneStep] = useState('closed');
+  const [phoneNumber, setPhoneNumber] = useState('');
+  const [phoneName, setPhoneName] = useState('');
+  const [phoneConfirmation, setPhoneConfirmation] = useState(null);
+  const [phoneOtp, setPhoneOtp] = useState('');
+  const [phoneError, setPhoneError] = useState('');
+  const [phoneLoading, setPhoneLoading] = useState(false);
+  const [phoneOtpExpiresAt, setPhoneOtpExpiresAt] = useState(0);
+  const [phoneResendAt, setPhoneResendAt] = useState(0);
+  const [phoneClock, setPhoneClock] = useState(Date.now());
   const [dashboard, setDashboard] = useState(null);
   const [horses, setHorses] = useState([]);
   const [records, setRecords] = useState([]);
@@ -60,6 +79,12 @@ export default function App() {
   const [passwordSaving, setPasswordSaving] = useState(false);
   const [passwordError, setPasswordError] = useState('');
   const [activities, setActivities] = useState([]);
+
+  useEffect(() => {
+    const remainingSplashTime = Math.max(0, 4000 - (Date.now() - nativeSplashStartedAt));
+    const timer = setTimeout(() => SplashScreen.hideAsync().catch(() => {}), remainingSplashTime);
+    return () => clearTimeout(timer);
+  }, []);
 
   const loadData = useCallback(async (showLoader = true, role = user?.role || 'OWNER') => {
     if (showLoader) setLoading(true);
@@ -114,16 +139,100 @@ export default function App() {
     try {
       const endpoint = authMode === 'login' ? '/auth/login' : '/auth/register';
       const result = await apiRequest(endpoint, { method: 'POST', body: JSON.stringify(authForm) });
-      await saveToken(result.token);
-      setToken(result.token);
-      setUser(result.user);
-      setAuthForm({ name: '', email: '', password: '' });
-      await loadData(false, result.user.role);
+      await finishSignIn(result);
     } catch (error) {
       setAuthError(error.message);
     } finally {
       setAuthLoading(false);
     }
+  };
+
+  const finishSignIn = async (result) => {
+    await saveToken(result.token);
+    setToken(result.token);
+    setUser(result.user);
+    setAuthForm({ name: '', email: '', password: '' });
+    setPhoneStep('closed');
+    setPhoneConfirmation(null);
+    await loadData(false, result.user.role);
+  };
+
+  const beginPhoneVerification = async () => {
+    setPhoneError('');
+    const normalized = phoneNumber.trim().replace(/[\s()-]/g, '');
+    if (!/^\+[1-9]\d{7,14}$/.test(normalized)) {
+      setPhoneError('Enter your number in international format, including + and country code.');
+      return;
+    }
+    setPhoneNumber(normalized);
+    setPhoneLoading(true);
+    try {
+      const { getAuth, signInWithPhoneNumber } = await loadFirebaseAuth();
+      const confirmation = await signInWithPhoneNumber(getAuth(), normalized);
+      setPhoneConfirmation(confirmation);
+      setPhoneOtp('');
+      setPhoneOtpExpiresAt(Date.now() + 5 * 60 * 1000);
+      setPhoneResendAt(Date.now() + 60 * 1000);
+      setPhoneStep('otp');
+    } catch (error) {
+      setPhoneError(error.message?.includes('Native module')
+        ? 'Phone sign-in needs the Horse Haven development build. Install that build instead of opening the app in Expo Go.'
+        : error.message || 'Could not send a verification code. Check the number and try again.');
+    } finally {
+      setPhoneLoading(false);
+    }
+  };
+
+  const verifyPhoneCode = async () => {
+    setPhoneError('');
+    if (phoneClock >= phoneOtpExpiresAt) { setPhoneError('This code has expired. Request a new code to continue.'); return; }
+    if (phoneOtp.length !== 6) { setPhoneError('Enter all 6 digits from the text message.'); return; }
+    setPhoneLoading(true);
+    try {
+      const credential = await phoneConfirmation.confirm(phoneOtp);
+      const firebaseToken = await credential.user.getIdToken();
+      const result = await apiRequest('/auth/phone', {
+        method: 'POST',
+        body: JSON.stringify({ name: phoneName.trim() }),
+        headers: { Authorization: `Bearer ${firebaseToken}` }
+      });
+      await finishSignIn(result);
+      setPhoneName('');
+    } catch (error) {
+      setPhoneError(error.message || 'That code could not be verified. Try again or request a new code.');
+    } finally {
+      setPhoneLoading(false);
+    }
+  };
+
+  const resendPhoneCode = async () => {
+    if (phoneClock < phoneResendAt || phoneLoading) return;
+    setPhoneError('');
+    setPhoneLoading(true);
+    try {
+      const { getAuth, signInWithPhoneNumber } = await loadFirebaseAuth();
+      const confirmation = await signInWithPhoneNumber(getAuth(), phoneNumber);
+      setPhoneConfirmation(confirmation);
+      setPhoneOtp('');
+      setPhoneOtpExpiresAt(Date.now() + 5 * 60 * 1000);
+      setPhoneResendAt(Date.now() + 60 * 1000);
+    } catch (error) {
+      setPhoneError(error.message?.includes('Native module')
+        ? 'Phone sign-in needs the Horse Haven development build. Install that build instead of opening the app in Expo Go.'
+        : error.message || 'Could not resend the code. Please wait a moment and try again.');
+    } finally {
+      setPhoneLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (phoneStep !== 'otp') return undefined;
+    const timer = setInterval(() => setPhoneClock(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [phoneStep]);
+
+  const closePhoneSignIn = () => {
+    setPhoneStep('closed'); setPhoneError(''); setPhoneOtp(''); setPhoneConfirmation(null);
   };
 
   const signOut = () => Alert.alert('Sign out?', 'You can sign back in any time.', [
@@ -209,9 +318,11 @@ export default function App() {
   ]);
 
   if (booting) return <LaunchScreen />;
+  if (!token && phoneStep === 'otp') return <OtpScreen value={phoneOtp} onChange={setPhoneOtp} error={phoneError} loading={phoneLoading} onVerify={verifyPhoneCode} onBack={() => setPhoneStep('phone')} phone={phoneNumber} expiresIn={Math.max(0, Math.ceil((phoneOtpExpiresAt - phoneClock) / 1000))} resendIn={Math.max(0, Math.ceil((phoneResendAt - phoneClock) / 1000))} onResend={resendPhoneCode} />;
+  if (!token && phoneStep === 'phone') return <PhoneEntryScreen name={phoneName} setName={setPhoneName} phone={phoneNumber} setPhone={setPhoneNumber} error={phoneError} loading={phoneLoading} onContinue={beginPhoneVerification} onBack={closePhoneSignIn} />;
   if (!token) return <AuthScreen
     mode={authMode} setMode={setAuthMode} form={authForm} setForm={setAuthForm}
-    error={authError} loading={authLoading} onSubmit={handleAuth}
+    error={authError} loading={authLoading} onSubmit={handleAuth} onPhone={() => { setPhoneError(''); setPhoneStep('phone'); }}
   />;
 
   return (
@@ -398,20 +509,65 @@ function AccountSheet({ visible, passwordOpen, setPasswordOpen, user, onClose, o
 }
 
 function LaunchScreen() {
-  return <SafeAreaView style={s.launchSafe}>
+  return <View style={s.launchSafe}>
+    <StatusBar barStyle="dark-content" backgroundColor="#F1DD85" />
+    <Image source={require('./assets/splash.png')} style={StyleSheet.absoluteFillObject} resizeMode="cover" />
+  </View>;
+}
+
+function OtpScreen({ value, onChange, error, loading, onVerify, onBack, phone, expiresIn, resendIn, onResend }) {
+  const otpRefs = React.useRef([]);
+  const updateDigit = (text, index) => {
+    const digits = text.replace(/\D/g, '');
+    if (digits.length > 1) {
+      const nextValue = `${value.slice(0, index)}${digits}`.slice(0, 6);
+      onChange(nextValue);
+      otpRefs.current[Math.min(nextValue.length, 5)]?.focus();
+      return;
+    }
+    const nextValue = Array.from({ length: 6 }, (_, digitIndex) => value[digitIndex] || '');
+    nextValue[index] = digits;
+    onChange(nextValue.join('').slice(0, 6));
+    if (digits && index < 5) otpRefs.current[index + 1]?.focus();
+  };
+  const handleKeyPress = (event, index) => {
+    if (event.nativeEvent.key === 'Backspace' && !value[index] && index > 0) {
+      onChange(`${value.slice(0, index - 1)}${value.slice(index)}`);
+      otpRefs.current[index - 1]?.focus();
+    }
+  };
+  const time = `${String(Math.floor(expiresIn / 60)).padStart(2, '0')}:${String(expiresIn % 60).padStart(2, '0')}`;
+  return <SafeAreaView style={s.authSafe}>
     <StatusBar barStyle="dark-content" backgroundColor={C.bg} />
-    <View style={s.launchContent}>
-      <View style={s.launchMark}><Text style={s.launchHeart}>♥</Text></View>
-      <Text style={s.launchName}>horse haven</Text>
-      <Text style={s.launchCaption}>CARE, MADE SIMPLE</Text>
-      <View style={s.launchArt}><View style={s.launchSun}/><View style={s.launchHill}/><Text style={s.launchHorse}>🐎</Text></View>
-      <Text style={s.launchTagline}>A happier, healthier herd starts here.</Text>
-      <ActivityIndicator color={C.green} size="small" style={{ marginTop: 20 }}/>
+    <View style={s.otpScreen}>
+      <View style={s.otpIcon}><Text style={s.otpIconText}>✉</Text></View>
+      <Text style={s.otpKicker}>PHONE VERIFICATION</Text>
+      <Text style={s.otpTitle}>Enter your code</Text>
+      <Text style={s.otpDescription}>We sent a 6-digit code to {phone}. It expires in {time}.</Text>
+      <View style={s.otpBoxes}>{Array.from({ length: 6 }, (_, index) => <TextInput key={index} ref={(ref) => { otpRefs.current[index] = ref; }} value={value[index] || ''} onChangeText={(text) => updateDigit(text, index)} onKeyPress={(event) => handleKeyPress(event, index)} keyboardType="number-pad" textContentType={index === 0 ? 'oneTimeCode' : 'none'} maxLength={index === 0 ? 6 : 1} style={s.otpDigitBox} autoFocus={index === 0} accessibilityLabel={`Verification digit ${index + 1}`} />)}</View>
+      {error ? <Text style={s.errorText}>{error}</Text> : null}
+      <Pressable onPress={onVerify} disabled={loading || expiresIn <= 0} style={[s.primaryButton, (loading || expiresIn <= 0) && { opacity: 0.65 }]}><Text style={s.primaryButtonText}>{loading ? 'Verifying...' : expiresIn <= 0 ? 'Code expired' : 'Verify and continue  →'}</Text></Pressable>
+      <Pressable onPress={onResend} disabled={loading || resendIn > 0} style={s.otpResend}><Text style={[s.authSwitchText, resendIn > 0 && { color: C.muted }]}>{resendIn > 0 ? `Resend code in ${resendIn}s` : 'Resend code'}</Text></Pressable>
+      <Pressable onPress={onBack} disabled={loading} style={s.otpBack}><Text style={s.authSwitchText}>Change phone number</Text></Pressable>
     </View>
   </SafeAreaView>;
 }
 
-function AuthScreen({ mode, setMode, form, setForm, error, loading, onSubmit }) {
+function PhoneEntryScreen({ name, setName, phone, setPhone, error, loading, onContinue, onBack }) {
+  return <SafeAreaView style={s.authSafe}><StatusBar barStyle="dark-content" backgroundColor={C.bg} /><ScrollView contentContainerStyle={s.authScroll} keyboardShouldPersistTaps="handled">
+    <Pressable onPress={onBack} style={s.phoneBack}><Text style={s.authSwitchText}>‹  Back to sign in</Text></Pressable>
+    <View style={s.authTop}><View style={s.brandIconLarge}><Text style={s.brandHeartLarge}>♥</Text></View><View style={s.authBrandBlock}><Text style={s.authBrand}>horse haven</Text><Text style={s.authBrandCaption}>CARE, MADE SIMPLE</Text></View></View>
+    <View style={s.authIntro}><Text style={s.authKicker}>SECURE PHONE SIGN-IN</Text><Text style={s.authTitle}>Your number,
+your stable.</Text><Text style={s.authSubtitle}>We’ll text a verification code. New phone numbers will be registered automatically.</Text></View>
+    <Input label="Your name · new accounts" value={name} onChangeText={setName} placeholder="Alex Morgan" />
+    <Input label="Mobile number" value={phone} onChangeText={setPhone} placeholder="+1 555 123 4567" keyboardType="phone-pad" autoCapitalize="none" />
+    <Text style={s.phoneHint}>Include + and your country code (for example, +91 for India).</Text>
+    {error ? <Text style={s.errorText}>{error}</Text> : null}
+    <Pressable onPress={onContinue} disabled={loading} style={[s.primaryButton, loading && { opacity: 0.7 }]}><Text style={s.primaryButtonText}>{loading ? 'Sending code...' : 'Text me a code  →'}</Text></Pressable>
+  </ScrollView></SafeAreaView>;
+}
+
+function AuthScreen({ mode, setMode, form, setForm, error, loading, onSubmit, onPhone }) {
   const isRegister = mode === 'register';
   const update = (key, value) => setForm((old) => ({ ...old, [key]: value }));
   return <SafeAreaView style={s.authSafe}><StatusBar barStyle="dark-content" backgroundColor={C.bg} /><ScrollView contentContainerStyle={s.authScroll} keyboardShouldPersistTaps="handled">
@@ -423,6 +579,7 @@ function AuthScreen({ mode, setMode, form, setForm, error, loading, onSubmit }) 
     <Input label="Email address" value={form.email} onChangeText={(v) => update('email', v)} placeholder="you@example.com" keyboardType="email-address" autoCapitalize="none" />
     <Input label="Password" value={form.password} onChangeText={(v) => update('password', v)} placeholder={isRegister ? 'At least 8 characters' : 'Your password'} secureTextEntry />
     <Pressable onPress={onSubmit} disabled={loading} style={[s.primaryButton, loading && { opacity: 0.7 }]}><Text style={s.primaryButtonText}>{loading ? 'Please wait...' : isRegister ? 'Create my account  →' : 'Sign in to Horse Haven  →'}</Text></Pressable>
+    <Pressable onPress={onPhone} style={s.phoneOption}><Text style={s.phoneOptionText}>↗  Continue with phone number</Text></Pressable>
     <View style={s.authSwitchRow}><Text style={s.mutedText}>{isRegister ? 'Already have an account?' : 'New to Horse Haven?'}</Text><Pressable onPress={() => setMode(isRegister ? 'login' : 'register')}><Text style={s.authSwitchText}>{isRegister ? ' Sign in' : ' Create an account'}</Text></Pressable></View>
     {!isRegister && <View style={s.demoCard}><Text style={s.demoTitle}>Demo accounts · run backend seed first</Text><Text style={s.demoText}>Owner: demo@horsecare.com / HorseCare@123</Text><Text style={s.demoText}>Admin: admin@horsecare.com / HorseAdmin@123</Text><Text style={s.demoText}>Vet: vet@horsecare.com / HorseVet@123</Text></View>}
   </ScrollView></SafeAreaView>;
@@ -738,8 +895,9 @@ const s = StyleSheet.create({
   visitDate: { width: 47, height: 65, borderRadius: 10, backgroundColor: C.sand, alignItems: 'center', justifyContent: 'center' }, visitMonth: { color: C.gold, fontSize: 7, fontWeight: '800', letterSpacing: 1 }, visitDay: { color: C.gold, fontSize: 22, fontWeight: '800', lineHeight: 25 }, visitWeekday: { color: C.gold, fontSize: 7 },
   visitInfo: { flex: 1, minWidth: 0 }, visitTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5 }, visitType: { color: '#98A69A', fontSize: 7, fontWeight: '800', letterSpacing: 0.8 },
   statusChip: { color: '#638363', backgroundColor: '#EAF2E8', borderRadius: 15, paddingVertical: 4, paddingHorizontal: 7, fontSize: 7, fontWeight: '800', overflow: 'hidden' }, statusComplete: { color: '#71849A', backgroundColor: '#EDF0F4' }, statusCancel: { color: '#B27467', backgroundColor: '#FFF0ED' },
-  launchSafe: { flex: 1, backgroundColor: C.bg, alignItems: 'center', justifyContent: 'center' }, launchContent: { alignItems: 'center', paddingHorizontal: 30, width: '100%' }, launchMark: { width: 64, height: 64, borderRadius: 22, backgroundColor: '#E4EEE2', alignItems: 'center', justifyContent: 'center', marginBottom: 13 }, launchHeart: { color: C.green, fontSize: 33 }, launchName: { color: C.ink, fontSize: 25, fontWeight: '800', letterSpacing: -0.8 }, launchCaption: { color: '#91A093', fontSize: 8, letterSpacing: 2, fontWeight: '800', marginTop: 4 }, launchArt: { height: 190, width: '100%', maxWidth: 340, backgroundColor: '#344F40', borderRadius: 24, overflow: 'hidden', alignItems: 'flex-end', justifyContent: 'flex-end', paddingRight: 36, marginTop: 34 }, launchSun: { position: 'absolute', top: 23, right: 43, width: 100, height: 100, borderRadius: 50, backgroundColor: '#D8C9A3' }, launchHill: { position: 'absolute', width: '120%', height: 95, bottom: -55, left: -22, borderRadius: 100, backgroundColor: '#789174', transform: [{ rotate: '-7deg' }] }, launchHorse: { fontSize: 110, zIndex: 1, marginBottom: 2, transform: [{ scaleX: -1 }] }, launchTagline: { color: '#718174', fontSize: 11, marginTop: 21, fontWeight: '600' },
+  launchSafe: { flex: 1, backgroundColor: '#F1DD85' },
   authSafe: { flex: 1, backgroundColor: C.bg }, authScroll: { padding: 22, paddingBottom: 34 },
+  otpScreen: { flex: 1, justifyContent: 'center', paddingHorizontal: 26, paddingBottom: 32 }, otpIcon: { width: 54, height: 54, borderRadius: 18, backgroundColor: '#E7F0E5', alignItems: 'center', justifyContent: 'center', marginBottom: 20 }, otpIconText: { fontSize: 25, color: C.green }, otpKicker: { color: '#87998B', fontSize: 8, fontWeight: '800', letterSpacing: 1.5 }, otpTitle: { color: C.ink, fontSize: 27, fontWeight: '800', letterSpacing: -0.8, marginTop: 7 }, otpDescription: { color: C.muted, fontSize: 10, lineHeight: 16, marginTop: 8, marginBottom: 20 }, otpBoxes: { flexDirection: 'row', justifyContent: 'space-between', gap: 7, marginBottom: 14 }, otpDigitBox: { flex: 1, maxWidth: 48, height: 54, borderRadius: 11, borderWidth: 1, borderColor: C.line, backgroundColor: C.paper, color: C.ink, fontSize: 20, fontWeight: '800', textAlign: 'center', paddingHorizontal: 0 }, otpBack: { alignItems: 'center', marginTop: 18, padding: 8 },
   authTop: { flexDirection: 'row', alignItems: 'center', marginBottom: 22 }, brandIconLarge: { width: 45, height: 45, borderRadius: 15, backgroundColor: '#E7F0E5', alignItems: 'center', justifyContent: 'center', marginRight: 11 }, brandHeartLarge: { color: C.green, fontSize: 22 }, authBrandBlock: { justifyContent: 'center' }, authBrand: { color: C.ink, fontSize: 18, fontWeight: '800', letterSpacing: -0.4 }, authBrandCaption: { color: '#98A49A', fontSize: 7, letterSpacing: 1.6, fontWeight: '800', marginTop: 3 },
   authArt: { height: 142, backgroundColor: '#344F40', borderRadius: 17, overflow: 'hidden', position: 'relative', alignItems: 'flex-end', justifyContent: 'flex-end', paddingRight: 27, marginBottom: 20 },
   authSun: { position: 'absolute', width: 98, height: 98, borderRadius: 49, backgroundColor: '#D8C9A3', top: 17, right: 48 }, authHillA: { position: 'absolute', width: 240, height: 112, borderRadius: 120, bottom: -81, right: -53, backgroundColor: '#6D8A6D', transform: [{ rotate: '-9deg' }] }, authHillB: { position: 'absolute', width: 260, height: 105, borderRadius: 130, bottom: -88, left: -60, backgroundColor: '#8AA17C', transform: [{ rotate: '8deg' }] },
@@ -747,6 +905,7 @@ const s = StyleSheet.create({
   authIntro: { marginBottom: 17 }, authKicker: { color: '#8D9C8F', fontSize: 8, letterSpacing: 1.3, fontWeight: '800' }, authTitle: { color: C.ink, fontSize: 29, lineHeight: 33, fontWeight: '800', letterSpacing: -1, marginTop: 7 }, authSubtitle: { color: '#89968C', fontSize: 10, lineHeight: 15, marginTop: 7 },
   inputGroup: { marginBottom: 13 }, inputLabel: { color: '#66776B', fontSize: 9, fontWeight: '800', marginBottom: 6 }, textInput: { backgroundColor: C.paper, borderWidth: 1, borderColor: C.line, minHeight: 45, borderRadius: 10, paddingHorizontal: 12, color: C.ink, fontSize: 11 },
   primaryButton: { minHeight: 47, backgroundColor: C.green, borderRadius: 11, alignItems: 'center', justifyContent: 'center', marginTop: 6, paddingHorizontal: 15 }, primaryButtonText: { color: '#fff', fontSize: 11, fontWeight: '800' },
+  phoneBack: { marginBottom: 18, paddingVertical: 6 }, phoneHint: { color: C.muted, fontSize: 9, marginTop: -6, marginBottom: 13 }, phoneOption: { minHeight: 45, borderWidth: 1, borderColor: '#DCE5D8', backgroundColor: C.paper, borderRadius: 11, alignItems: 'center', justifyContent: 'center', marginTop: 10 }, phoneOptionText: { color: C.green, fontSize: 10, fontWeight: '800' }, otpResend: { alignItems: 'center', padding: 8, marginTop: 8 },
   authSwitchRow: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', marginTop: 18 }, authSwitchText: { color: '#557B5D', fontWeight: '800', fontSize: 10 },
   demoCard: { marginTop: 18, backgroundColor: '#EDF3E9', borderRadius: 11, padding: 12 }, demoTitle: { color: '#58705D', fontSize: 10, fontWeight: '800' }, demoText: { color: '#8A9A8B', fontSize: 8, marginTop: 4 }, errorText: { color: '#B05649', backgroundColor: '#FFF0ED', borderRadius: 9, padding: 9, fontSize: 9, marginBottom: 11 },
   modalOverlay: { flex: 1, backgroundColor: 'rgba(28,44,33,.45)', justifyContent: 'flex-end' }, sheet: { backgroundColor: C.bg, borderTopLeftRadius: 22, borderTopRightRadius: 22, maxHeight: '92%', paddingHorizontal: 18, paddingTop: 10, paddingBottom: Platform.OS === 'ios' ? 25 : 13 },

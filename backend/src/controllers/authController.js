@@ -1,6 +1,25 @@
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import { randomBytes } from 'node:crypto';
+import { getAuth } from 'firebase-admin/auth';
+import { cert, getApps, initializeApp } from 'firebase-admin/app';
 import User from '../models/User.js';
+
+function firebaseAdminAuth() {
+  if (!getApps().length) {
+    const options = {};
+    if (process.env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+      options.credential = cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON));
+    } else if (process.env.GOOGLE_APPLICATION_CREDENTIALS) {
+      // firebase-admin uses Application Default Credentials from this file.
+    } else {
+      throw new Error('Firebase Admin credentials are not configured.');
+    }
+    if (process.env.FIREBASE_PROJECT_ID) options.projectId = process.env.FIREBASE_PROJECT_ID;
+    initializeApp(options);
+  }
+  return getAuth();
+}
 
 function makeToken(userId) {
   return jwt.sign({ sub: userId }, process.env.JWT_SECRET, {
@@ -9,7 +28,49 @@ function makeToken(userId) {
 }
 
 function publicUser(user) {
-  return { id: user._id, name: user.name, email: user.email, role: user.role || 'OWNER', phone: user.phone || '', clinicName: user.clinicName || '' };
+  const email = user.email?.endsWith('@phone.horsehaven.local') ? '' : user.email;
+  return { id: user._id, name: user.name, email: email || '', role: user.role || 'OWNER', phone: user.phone || '', clinicName: user.clinicName || '' };
+}
+
+export async function phoneLogin(req, res, next) {
+  try {
+    const authorization = req.get('authorization') || '';
+    const firebaseToken = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
+    if (!firebaseToken) return res.status(401).json({ message: 'Firebase phone verification is required.' });
+
+    let decoded;
+    try {
+      decoded = await firebaseAdminAuth().verifyIdToken(firebaseToken);
+    } catch (error) {
+      if (error.message === 'Firebase Admin credentials are not configured.') {
+        return res.status(503).json({ message: 'Phone sign-in is not configured on the server yet.' });
+      }
+      return res.status(401).json({ message: 'Phone verification could not be confirmed. Please try again.' });
+    }
+    const phone = decoded.phone_number;
+    if (!phone || decoded.firebase?.sign_in_provider !== 'phone') {
+      return res.status(401).json({ message: 'Sign in with a verified phone number to continue.' });
+    }
+
+    let user = await User.findOne({ phone }).select('+password name email role phone clinicName isActive');
+    if (!user) {
+      const name = req.body?.name?.trim();
+      if (!name || name.length < 2) return res.status(400).json({ message: 'Enter your name to register this phone number.' });
+      const phoneDigits = phone.replace(/\D/g, '');
+      const randomPassword = randomBytes(32).toString('hex');
+      user = await User.create({
+        name,
+        email: `${phoneDigits}@phone.horsehaven.local`,
+        password: await bcrypt.hash(randomPassword, 12),
+        phone,
+        role: 'OWNER'
+      });
+    }
+    if (user.isActive === false) return res.status(403).json({ message: 'This account is inactive. Contact your stable administrator.' });
+    return res.json({ token: makeToken(user._id.toString()), user: publicUser(user) });
+  } catch (error) {
+    next(error);
+  }
 }
 
 export async function register(req, res, next) {

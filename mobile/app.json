@@ -11,10 +11,24 @@
         {
           "locationWhenInUsePermission": "Allow Horse Haven to record your horse's route and live speed while tracking a ride."
         }
-      ]
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash.png",
+          "imageWidth": 340,
+          "resizeMode": "contain",
+          "backgroundColor": "#F1DD85"
+        }
+      ],
+      "@react-native-firebase/app",
+      "@react-native-firebase/auth"
     ],
     "splash": {
-      "backgroundColor": "#F4F6F0"
+      "image": "./assets/splash.png",
+      "imageWidth": 340,
+      "resizeMode": "contain",
+      "backgroundColor": "#F1DD85"
     },
     "android": {
       "package": "com.horsehaven.mobile"
